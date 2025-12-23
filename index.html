@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>人體大富翁 - 全 GUI 進階版</title>
+    <style>
+        :root {
+            --digestive: #e74c3c;
+            --circulatory: #27ae60;
+            --nervous: #2980b9;
+            --special: #f1c40f;
+            --dark: #2c3e50;
+        }
+
+        body { font-family: "Microsoft JhengHei", sans-serif; display: flex; flex-direction: column; align-items: center; background-color: #ecf0f1; margin: 0; padding: 20px; overflow-x: hidden; }
+        
+        /* 計分板 */
+        #scoreboard { display: flex; gap: 15px; margin-bottom: 20px; }
+        .player-score { padding: 15px; border-radius: 12px; background: white; box-shadow: 0 4px 10px rgba(0,0,0,0.1); border-bottom: 5px solid #ccc; text-align: center; min-width: 100px; transition: 0.3s; }
+        .player-score.active { border-color: var(--dark); transform: translateY(-5px); box-shadow: 0 8px 20px rgba(0,0,0,0.15); font-weight: bold; }
+
+        /* 遊戲地圖 */
+        #game-container { position: relative; width: 600px; height: 600px; background: #fff; border: 10px solid var(--dark); border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); }
+        .cell { position: absolute; width: 80px; height: 80px; border: 1px solid #fff; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 13px; font-weight: bold; color: white; border-radius: 10px; }
+        .digestive { background-color: var(--digestive); }
+        .circulatory { background-color: var(--circulatory); }
+        .nervous { background-color: var(--nervous); }
+        .special { background-color: var(--special); color: #333; }
+
+        .p-token { position: absolute; width: 30px; height: 30px; border-radius: 50%; border: 3px solid white; z-index: 10; transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+
+        /* GUI 彈窗基礎 */
+        .gui-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 100; justify-content: center; align-items: center; }
+        .gui-window { background: white; padding: 30px; border-radius: 25px; box-shadow: 0 15px 50px rgba(0,0,0,0.5); text-align: center; width: 400px; animation: pop 0.3s ease-out; }
+        
+        @keyframes pop { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+
+        .btn-group { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+        .gui-btn { padding: 12px; border: none; border-radius: 10px; cursor: pointer; font-size: 16px; font-weight: bold; transition: 0.2s; color: white; }
+        .gui-btn:hover { filter: brightness(1.1); transform: translateY(-2px); }
+        .gui-btn:active { transform: translateY(0); }
+
+        #dice-btn { background: var(--dark); color: white; padding: 15px 50px; font-size: 22px; border-radius: 50px; border: none; cursor: pointer; margin-top: 20px; box-shadow: 0 4px #1a252f; }
+        #dice-btn:disabled { background: #bdc3c7; box-shadow: none; cursor: not-allowed; }
+
+        #msg-box { margin-top: 15px; font-size: 18px; color: var(--dark); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <h1>🧠 人體系統大富翁 <span style="font-size: 0.5em; vertical-align: middle;">GUI Pro版</span></h1>
+    
+    <div id="scoreboard"></div>
+
+    <div id="game-container">
+        <div id="player-tokens"></div>
+    </div>
+
+    <div id="msg-box">等待開始...</div>
+    <button id="dice-btn" onclick="rollDice()">🎲 擲骰子</button>
+
+    <div id="notice-gui" class="gui-overlay">
+        <div class="gui-window">
+            <h2 id="notice-title">通知</h2>
+            <p id="notice-content" style="font-size: 18px;"></p>
+            <button class="gui-btn" style="background: var(--dark); width: 100%;" onclick="closeGui('notice-gui')">我知道了</button>
+        </div>
+    </div>
+
+    <div id="diff-gui" class="gui-overlay">
+        <div class="gui-window">
+            <h2 id="diff-title">選擇挑戰</h2>
+            <div class="btn-group">
+                <button class="gui-btn" style="background:#2ecc71" onclick="startQuiz('easy')">簡單 (1 點)</button>
+                <button class="gui-btn" style="background:#f39c12" onclick="startQuiz('medium')">中等 (2 點)</button>
+                <button class="gui-btn" style="background:#e74c3c" onclick="startQuiz('hard')">挑戰 (3 點)</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="quiz-gui" class="gui-overlay">
+        <div class="gui-window" style="width: 450px;">
+            <h3 id="quiz-question" style="color: var(--dark); line-height: 1.4;">題目載入中...</h3>
+            <div id="quiz-choices" class="btn-group"></div>
+        </div>
+    </div>
+
+    <script>
+        const colors = ["#e74c3c", "#9b59b6", "#3498db", "#f39c12"];
+        let numPlayers = 2;
+        let players = [], currentPlayerIdx = 0, currentPoints = 0;
+
+        const cellsData = [
+            { name: "口腔", type: "digestive" }, { name: "食道", type: "digestive" }, { name: "胃部", type: "digestive" },
+            { name: "補充能量", type: "special" }, { name: "小腸", type: "digestive" }, { name: "大腸", type: "digestive" },
+            { name: "心臟", type: "circulatory" }, { name: "肺循環", type: "circulatory" }, { name: "微血管", type: "circulatory" },
+            { name: "病毒入侵", type: "special" }, { name: "主動脈", type: "circulatory" }, { name: "體循環", type: "circulatory" },
+            { name: "大腦", type: "nervous" }, { name: "小腦", type: "nervous" }, { name: "腦幹", type: "nervous" },
+            { name: "反射作用", type: "nervous" }
+        ];
+
+        const questions = {
+            digestive: {
+                easy: { q: "哪裡是主要吸收養分的地方？", c: ["胃", "大腸", "小腸", "肝"], a: "小腸" },
+                medium: { q: "肝臟分泌什麼物質來幫助消化脂肪？", c: ["胃酸", "胰液", "唾液", "膽汁"], a: "膽汁" },
+                hard: { q: "哪種養分在口腔中就開始被初步分解？", c: ["脂肪", "澱粉", "蛋白質", "礦物質"], a: "澱粉" }
+            },
+            circulatory: {
+                easy: { q: "負責泵送血液到全身的器官是？", c: ["心臟", "肺", "腎", "脾"], a: "心臟" },
+                medium: { q: "哪種血管負責交換養分與廢物？", c: ["動脈", "靜脈", "微血管", "大動脈"], a: "微血管" },
+                hard: { q: "紅血球中的什麼成分負責運送氧氣？", c: ["白血球", "血紅素", "血小板", "血漿"], a: "血紅素" }
+            },
+            nervous: {
+                easy: { q: "負責思考、記憶、發令的『總司令部』？", c: ["大腦", "小腦", "腦幹", "脊髓"], a: "大腦" },
+                medium: { q: "負責協調動作與維持身體平衡的是？", c: ["大腦", "小腦", "腦幹", "脊髓"], a: "小腦" },
+                hard: { q: "縮手反射等不經過大腦的動作由誰控制？", c: ["大腦", "脊髓", "腦幹", "神經末梢"], a: "脊髓" }
+            }
+        };
+
+        const layout = [
+            {x: 40, y: 40}, {x: 175, y: 40}, {x: 310, y: 40}, {x: 445, y: 40},
+            {x: 445, y: 175}, {x: 445, y: 310}, {x: 445, y: 445},
+            {x: 310, y: 445}, {x: 175, y: 445}, {x: 40, y: 445},
+            {x: 40, y: 310}, {x: 40, y: 175},
+            {x: 175, y: 175}, {x: 310, y: 175}, {x: 310, y: 310}, {x: 175, y: 310}
+        ];
+
+        function openNotice(title, content) {
+            document.getElementById('notice-title').innerText = title;
+            document.getElementById('notice-content').innerText = content;
+            document.getElementById('notice-gui').style.display = 'flex';
+        }
+
+        function closeGui(id) {
+            document.getElementById(id).style.display = 'none';
+            if (id === 'notice-gui') finishTurn();
+        }
+
+        function init() {
+            numPlayers = parseInt(prompt("請輸入玩家人數 (1-4):") || "2");
+            const container = document.getElementById('game-container');
+            cellsData.forEach((cell, i) => {
+                const div = document.createElement('div');
+                div.className = `cell ${cell.type}`;
+                div.style.left = layout[i].x + 'px'; div.style.top = layout[i].y + 'px';
+                div.innerText = cell.name; container.appendChild(div);
+            });
+            for (let i = 0; i < numPlayers; i++) {
+                players.push({ pos: 0, score: 0, id: i + 1, color: colors[i] });
+                const s = document.createElement('div');
+                s.id = `score-p${i}`; s.className = `player-score ${i === 0 ? 'active' : ''}`;
+                s.innerHTML = `<span style="color:${colors[i]}">●</span> 玩家 ${i+1}<br>點數: 0`;
+                document.getElementById('scoreboard').appendChild(s);
+                const t = document.createElement('div');
+                t.id = `token-p${i}`; t.className = `p-token`;
+                t.style.backgroundColor = colors[i]; document.getElementById('player-tokens').appendChild(t);
+            }
+            updateUI(); document.getElementById('msg-box').innerText = "遊戲開始！輪到 玩家 1";
+        }
+
+        function updateUI() {
+            players.forEach((p, i) => {
+                const t = document.getElementById(`token-p${i}`);
+                t.style.left = (layout[p.pos].x + 25 + i*4) + 'px'; t.style.top = (layout[p.pos].y + 25 + i*4) + 'px';
+                const s = document.getElementById(`score-p${i}`);
+                s.classList.toggle('active', i === currentPlayerIdx);
+                s.innerHTML = `<span style="color:${p.color}">●</span> 玩家 ${p.id}<br>點數: ${p.score}`;
+            });
+        }
+
+        function rollDice() {
+            document.getElementById('dice-btn').disabled = true;
+            const dice = Math.floor(Math.random() * 6) + 1;
+            const p = players[currentPlayerIdx];
+            document.getElementById('msg-box').innerText = `玩家 ${p.id} 擲出了 ${dice} 點！`;
+            
+            let steps = 0;
+            const moveInterval = setInterval(() => {
+                p.pos = (p.pos + 1) % cellsData.length;
+                updateUI();
+                steps++;
+                if (steps >= dice) {
+                    clearInterval(moveInterval);
+                    checkCell(p);
+                }
+            }, 200);
+        }
+
+        function checkCell(p) {
+            const cell = cellsData[p.pos];
+            if (cell.type === 'special') {
+                const isBonus = cell.name === '能量補充';
+                p.score = Math.max(0, p.score + (isBonus ? 2 : -1));
+                openNotice("特殊格子", isBonus ? "你獲得了補給！點數 +2" : "哎呀！病毒襲擊，點數 -1");
+            } else {
+                document.getElementById('diff-title').innerText = `到達：${cell.name}`;
+                document.getElementById('diff-gui').style.display = 'flex';
+            }
+        }
+
+        function startQuiz(diff) {
+            document.getElementById('diff-gui').style.display = 'none';
+            const cell = cellsData[players[currentPlayerIdx].pos];
+            const qObj = questions[cell.type][diff];
+            currentPoints = (diff === 'easy' ? 1 : (diff === 'medium' ? 2 : 3));
+            
+            document.getElementById('quiz-question').innerText = qObj.q;
+            const group = document.getElementById('quiz-choices');
+            group.innerHTML = '';
+            qObj.c.forEach(choice => {
+                const btn = document.createElement('button');
+                btn.className = 'gui-btn';
+                btn.style.background = '#ecf0f1'; btn.style.color = '#333';
+                btn.innerText = choice;
+                btn.onclick = () => checkAns(choice, qObj.a);
+                group.appendChild(btn);
+            });
+            document.getElementById('quiz-gui').style.display = 'flex';
+        }
+
+        function checkAns(userChoice, correct) {
+            document.getElementById('quiz-gui').style.display = 'none';
+            const success = userChoice === correct;
+            if (success) players[currentPlayerIdx].score += currentPoints;
+            openNotice(success ? "太棒了！" : "可惜了", success ? `答對了！獲得 ${currentPoints} 點` : `答錯了！正確答案是：${correct}`);
+        }
+
+        function finishTurn() {
+            if (players[currentPlayerIdx].score >= 20) {
+                openNotice("🏆 勝利！", `玩家 ${players[currentPlayerIdx].id} 成為最強人體專家！`);
+                setTimeout(() => location.reload(), 3000);
+                return;
+            }
+            currentPlayerIdx = (currentPlayerIdx + 1) % numPlayers;
+            document.getElementById('dice-btn').disabled = false;
+            document.getElementById('msg-box').innerText = `現在輪到 玩家 ${currentPlayerIdx + 1}`;
+            updateUI();
+        }
+
+        init();
+    </script>
+</body>
+</html>
